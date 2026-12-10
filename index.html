@@ -246,13 +246,25 @@ if (typeof msal === 'undefined') {
 <!-- ═══ FILL VERIFICATION ═══ -->
 <div id="tab-fill" class="hidden" style="display:flex;flex-direction:column;flex:1;overflow:hidden;">
   <div class="entry-topbar">Fill Verification <span style="opacity:.65;font-weight:400;font-size:10px">Inventory &rarr; Pod Tank, signed off</span></div>
-  <div class="entry-date-bar"><label>Date</label><input type="date" id="date-fill" onchange="renderFillLog()"></div>
+  <div class="entry-date-bar"><label>Date</label><input type="date" id="date-fill" onchange="resetFillMeasurement();renderFillLog()"></div>
   <div class="entry-scroll">
     <div style="padding:.85rem 1rem 0">
       <div style="background:var(--white);border:1px solid var(--border);border-radius:10px;padding:.85rem .9rem">
         <div style="font-size:11px;font-weight:700;color:var(--text-sec);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Log a Fill</div>
         <select id="fill-det" style="width:100%;font-size:14px;font-weight:600;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:#F8F9FA;color:var(--text);margin-bottom:10px"></select>
         <div class="entry-card-oh" id="fill-qty-row" style="border:1px solid var(--border);border-radius:8px;margin-bottom:10px"></div>
+        <fieldset style="border:1px solid var(--border);border-radius:8px;padding:10px;margin:0 0 10px;min-width:0;font-size:12px">
+          <legend style="font-weight:700">Pod tank readings (gallons)</legend>
+          <p style="margin:0 0 8px;color:var(--text-sec)">Read immediately before and after filling. Stop detergent draw if possible; allow the level to settle.</p>
+          <div style="display:flex;gap:8px">
+          <label style="flex:1;min-width:0">Before fill<input id="fill-before" type="number" min="0" step="any" inputmode="decimal" placeholder="gal" oninput="updateFillMeasurement()" style="display:block;width:100%;box-sizing:border-box;padding:9px;border:1px solid var(--border);border-radius:7px;font-size:16px;margin-top:4px"></label>
+          <label style="flex:1;min-width:0">After fill<input id="fill-after" type="number" min="0" step="any" inputmode="decimal" placeholder="gal" oninput="updateFillMeasurement()" style="display:block;width:100%;box-sizing:border-box;padding:9px;border:1px solid var(--border);border-radius:7px;font-size:16px;margin-top:4px"></label>
+          </div>
+          <label style="display:block;margin-top:9px">Estimated uncertainty per reading<select id="fill-uncertainty" onchange="updateFillMeasurement()" style="display:block;width:100%;box-sizing:border-box;padding:9px;border:1px solid var(--border);border-radius:7px;font-size:16px;margin-top:4px"><option value="0.25">±0.25 gal</option><option value="0.5" selected>±0.5 gal (provisional)</option><option value="1">±1 gal</option><option value="2">±2 gal</option><option value="unknown">Unknown</option></select></label>
+          <label style="display:block;margin-top:9px">Detergent draw between readings<select id="fill-draw" onchange="updateFillMeasurement()" style="display:block;width:100%;box-sizing:border-box;padding:9px;border:1px solid var(--border);border-radius:7px;font-size:16px;margin-top:4px"><option value="unknown">Unknown</option><option value="none">No draw (confirmed)</option><option value="possible">Draw occurred or may have occurred</option></select></label>
+          <label style="display:block;margin-top:9px">Measurement note (required if readings unavailable)<input id="fill-measure-note" type="text" maxlength="200" placeholder="e.g. scale obscured" oninput="updateFillMeasurement()" style="display:block;width:100%;box-sizing:border-box;padding:9px;border:1px solid var(--border);border-radius:7px;font-size:16px;margin-top:4px"></label>
+          <div id="fill-measure-preview" aria-live="polite" style="margin-top:9px;line-height:1.5;color:var(--text-sec)"></div>
+        </fieldset>
         <div style="font-size:10px;font-weight:700;color:var(--text-hint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">Filled by</div>
         <select id="fill-filler" style="width:100%;font-size:14px;font-weight:600;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:#F8F9FA;color:var(--text);margin-bottom:8px">
           <option value="">Who did the fill\u2026</option>
@@ -718,7 +730,7 @@ async function cloudPullAll(silent){
   // their own SavedAt instead, which is unique per event. 'FillVoid' rows are
   // the same kind of append-only event, referencing which Fill event they
   // correct — a void never deletes the original, it just marks it.
-  const best={}, fillEvents={}, voidEvents={};
+  const best={}, fillEvents={}, voidEvents={}, measurementEvents={};
   raw.forEach(r=>{
     let [ed,det,area,qty,ct,gal,saved]=r;
     if(ed===null||ed===undefined||det===undefined||area===undefined) return;
@@ -728,6 +740,12 @@ async function cloudPullAll(silent){
     const ts=saved?String(saved):'0000';
     if(area==='Fill'){
       fillEvents[ts]={ed,det,qty:Number(qty)||0,ct:ct||'',gal:Number(gal)||0,ts};
+      return;
+    }
+    if(area==='FillMeasurement'){
+      // Audit-only companion; no inventory or consumption quantity.
+      const measurement=decodeFillMeasurement(ct);
+      if(measurement) measurementEvents[JSON.stringify([ed,det,ts])]=measurement;
       return;
     }
     if(area==='FillVoid'){
@@ -786,7 +804,8 @@ async function cloudPullAll(silent){
     const di=DETS.indexOf(x.det); if(di<0) return;
     const names=decodeFillNames(x.ct);
     const voided=voidsByRef[x.ts]||null;
-    (nbFills[x.ed]=nbFills[x.ed]||[]).push({i:di, qty:x.qty, gal:x.gal, filler:names.filler, verifier:names.verifier, ts:x.ts, voided});
+    const measurement=measurementEvents[JSON.stringify([x.ed,x.det,x.ts])]||null;
+    (nbFills[x.ed]=nbFills[x.ed]||[]).push({i:di, qty:x.qty, gal:x.gal, filler:names.filler, verifier:names.verifier, ts:x.ts, voided, measurement});
   });
   Object.keys(nbFills).forEach(d=>nbFills[d].sort((a,b)=>a.ts<b.ts?-1:1));
   nb.fills=nbFills;
@@ -795,6 +814,7 @@ async function cloudPullAll(silent){
   rebuildDatePicker();
   renderDash();
   renderLog();
+  renderFillLog();
   if(!silent) showToast('Synced from cloud — this device now matches the workbook');
   return true;
 }
@@ -941,6 +961,7 @@ function clamp(v,step,dec){ return parseFloat(Math.max(0,Math.round(v/step)*step
 function totalGalDet(i,date){
   return ((DB.tank[date]||{})[i]||0)+((DB.onhand[date]||{})[i]||0);
 }
+// Fill/FillMeasurement are internal transfers/audit readings, never delivery, discard, or usage.
 // Usage = prior day total gallons − (current total gallons − deliveries received)
 // Usage = prior day total gallons − (current total gallons − deliveries + discarded).
 // Discarded mirrors Delivered but in the opposite direction: a delivery adds
@@ -1409,6 +1430,7 @@ function updateGalPreview(tab,i){
   const st=entryState[tab][i];
   const el=document.getElementById('gp-'+tab+'-'+i);
   if(el)el.textContent=(st.qty*galPerUnit(st.ctype)).toFixed(1)+' gal';
+  if(tab==='fill') updateFillMeasurement();
 }
 
 // ═══════════════════════════════════════════════
@@ -2397,10 +2419,12 @@ function renderFillTab(){
 // detergents resets the quantity and starts the toggle on that detergent's
 // usual packaging — fully overridable per fill, exactly like Inventory.
 function refreshFillQtyRow(){
+  resetFillMeasurement();
   const detVal=document.getElementById('fill-det').value;
   const row=document.getElementById('fill-qty-row');
   if(detVal===''){
     entryState.fill[0]={qty:0, ctype:'drum'};
+    updateFillMeasurement();
     row.innerHTML='<div style="padding:.5rem 0;color:var(--text-hint);font-size:13px">Select a detergent above to continue.</div>';
     return;
   }
@@ -2412,6 +2436,7 @@ function refreshFillQtyRow(){
       ${ctoggleHTML('fill',0,entryState.fill[0].ctype)}
       <span class="gal-tag" id="gp-fill-0">0.0 gal</span>
     </div>`;
+  updateFillMeasurement();
 }
 // Both names share the table's single repurposed ContainerType column, encoded
 // as a labeled pair so the raw workbook stays human-readable. Parsed back out
@@ -2439,24 +2464,97 @@ function fillUnitLabel(qty, gal){
   const perUnit=gal/qty;
   return Math.abs(perUnit-30)<Math.abs(perUnit-2.5) ? (qty===1?'drum':'drums') : (qty===1?'EasyChem container':'EasyChem containers');
 }
+
+// Raw observations are NET tank change, not certified transferred volume.
+function validateFillMeasurement(before,after,uncertainty,draw,note){
+  note=String(note||'').trim();
+  const blank=v=>v===null||v===undefined||String(v).trim()==='';
+  if(blank(before)&&blank(after)) return note?{measurement:{v:1,before:null,after:null,uncertainty:null,draw:'unknown',note}}:{error:'Enter both tank readings, or explain why unavailable.'};
+  if(blank(before)||blank(after)) return {error:'Enter both readings; do not estimate a missing value.'};
+  const b=Number(before),a=Number(after);
+  if(!Number.isFinite(b)||!Number.isFinite(a)||b<0||a<0) return {error:'Tank readings must be nonnegative numbers.'};
+  const u=uncertainty===null||uncertainty==='unknown'?null:Number(uncertainty);
+  if(u!==null&&![0.25,0.5,1,2].includes(u))return {error:'Choose an uncertainty estimate or Unknown.'};
+  if(!['none','possible','unknown'].includes(draw))return {error:'Select detergent draw status.'};
+  return {measurement:{v:1,before:b,after:a,uncertainty:u,draw,note}};
+}
+function decodeFillMeasurement(raw){
+  try{const m=JSON.parse(raw);if(!m||m.v!==1)return null;return validateFillMeasurement(m.before,m.after,m.uncertainty,m.draw,m.note).measurement||null;}catch(e){return null;}
+}
+function fillComparison(m,nominal){
+  if(!m||m.before===null||m.after===null)return {status:'missing'};
+  const measured=m.after-m.before,discrepancy=measured-nominal;
+  // Worst-case reading errors may act in opposite directions.
+  const bound=m.uncertainty===null?null:2*m.uncertainty;
+  const status=measured<=0?'no-gain':m.draw!=='none'?'draw':bound===null?'unknown':Math.abs(discrepancy)<=bound+1e-9?'within':'outside';
+  return {measured,discrepancy,bound,status};
+}
+function fillNumber(n){return String(Number(n.toFixed(2)));}
+function fillSigned(n){return (n>0?'+':'')+fillNumber(n);}
+function escapeFillText(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function fillMeasurementHTML(m,nominal){
+  const c=fillComparison(m,nominal);
+  if(c.status==='missing')return m?'Readings unavailable: '+escapeFillText(m.note):'No tank readings recorded (legacy or not yet synced).';
+  const messages={'no-gain':'Review: no positive net tank increase.',draw:'Not directly comparable: detergent draw occurred or is unknown.',unknown:'Uncertainty unknown; cannot classify difference.',within:'Within estimated reading uncertainty.',outside:'Review: difference exceeds estimated reading uncertainty.'};
+  const color=c.status==='within'?'#1A6B3C':c.status==='outside'||c.status==='no-gain'?'#922B21':'var(--text-sec)';
+  return 'Before '+fillNumber(m.before)+' gal · After '+fillNumber(m.after)+' gal<br>'+
+    'Measured net change <b>'+fillSigned(c.measured)+' gal</b> · Nominal '+fillNumber(nominal)+' gal<br>'+
+    'Difference (measured − nominal) <b>'+fillSigned(c.discrepancy)+' gal</b>'+
+    (c.bound===null?' · uncertainty unknown':' · estimated change uncertainty ±'+fillNumber(c.bound)+' gal')+
+    '<br><b style="color:'+color+'">'+messages[c.status]+'</b><br>Draw: '+({none:'none confirmed',possible:'possible / occurred',unknown:'unknown'}[m.draw])+(m.note?'<br>Note: '+escapeFillText(m.note):'');
+}
+function readFillMeasurement(){
+  const el=id=>document.getElementById(id);
+  if(el('fill-before').validity.badInput||el('fill-after').validity.badInput)return {error:'Enter valid numeric tank readings.'};
+  return validateFillMeasurement(el('fill-before').value,el('fill-after').value,el('fill-uncertainty').value,el('fill-draw').value,el('fill-measure-note').value);
+}
+function updateFillMeasurement(){
+  const el=document.getElementById('fill-measure-preview');if(!el)return;
+  const result=readFillMeasurement(),st=entryState.fill[0];
+  el.innerHTML=result.error?escapeFillText(result.error):fillMeasurementHTML(result.measurement,st.qty*galPerUnit(st.ctype));
+}
+function resetFillMeasurement(m){
+  const el=id=>document.getElementById(id);
+  el('fill-before').value=m&&m.before!==null&&m.before!==undefined?m.before:'';
+  el('fill-after').value=m&&m.after!==null&&m.after!==undefined?m.after:'';
+  el('fill-uncertainty').value=m?(m.uncertainty===null?'unknown':String(m.uncertainty)):'0.5';
+  el('fill-draw').value=m?m.draw:'unknown';
+  el('fill-measure-note').value=m?m.note:'';
+  updateFillMeasurement();
+}
+// Explicit timestamp shared by local record, workbook fill and companion row.
+let lastFillEventTime=0;
+function fillEventTimestamp(){
+  const ms=Math.max(Date.now(),lastFillEventTime+1);lastFillEventTime=ms;
+  const d=new Date(ms),p=n=>String(n).padStart(2,'0'),off=-d.getTimezoneOffset(),ao=Math.abs(off);
+  return localDate(d)+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())+'.'+String(d.getMilliseconds()).padStart(3,'0')+(off>=0?'+':'-')+p(Math.floor(ao/60))+':'+p(ao%60);
+}
+function fillWorkbookRows(date,det,qty,gal,filler,verifier,measurement,ts){
+  return [[date,det,'Fill',qty,encodeFillNames(filler,verifier),gal,ts],[date,det,'FillMeasurement',0,JSON.stringify(measurement),0,ts]];
+}
+
 function logFill(){
   const detVal=document.getElementById('fill-det').value;
   if(detVal===''){ showToast('Select a detergent'); return; }
   const i=+detVal;
-  const qty=entryState.fill[0].qty||0;
+  const qty=Number(document.getElementById('qn-fill-0').value);
   const ctype=entryState.fill[0].ctype;
   const filler=document.getElementById('fill-filler').value;
   const verifier=document.getElementById('fill-verifier').value;
-  if(qty<=0){ showToast('Enter an amount greater than 0'); return; }
+  if(!Number.isSafeInteger(qty)||qty<=0){showToast('Enter a positive whole container count');return;}
   if(!filler){ showToast('Select who did the fill'); return; }
   if(!verifier){ showToast('Select who verified this fill'); return; }
   if(filler===verifier && !confirm('Same person is listed as both filling and verifying — sign-off usually means a second set of eyes.\n\nLog it anyway?')) return;
   const date=fillDate();
-  const gal=qty*galPerUnit(ctype);
-  const row=[date, DETS[i], 'Fill', qty, encodeFillNames(filler,verifier), gal];
-  sendRows([row]);
+  if(date>localDate()){showToast('Fill date cannot be in the future');return;}
+  const gal=qty*galPerUnit(ctype),result=readFillMeasurement();
+  if(result.error){showToast(result.error);return;}
+  const measurement=result.measurement,comparison=fillComparison(measurement,gal);
+  if(['outside','no-gain'].includes(comparison.status)&&!confirm('The measured net tank change needs review. Recheck readings. Save observations anyway?'))return;
+  const ts=fillEventTimestamp(),rows=fillWorkbookRows(date,DETS[i],qty,gal,filler,verifier,measurement,ts);
   DB.fills=DB.fills||{};
-  (DB.fills[date]=DB.fills[date]||[]).push({i, qty, gal, filler, verifier, ts:new Date().toISOString()});
+  (DB.fills[date]=DB.fills[date]||[]).push({i,qty,gal,filler,verifier,ts,measurement});
+  sendRows(rows).then(s=>{if(s==='queued')showToast('Fill saved locally — waiting for cloud sync');});
   saveDB();
   document.getElementById('fill-det').value='';
   refreshFillQtyRow();
@@ -2477,18 +2575,20 @@ function renderFillLog(){
       return `<div style="background:#F4F5F7;border:1px solid var(--border);border-radius:9px;padding:.55rem .75rem;margin-bottom:6px;opacity:.75">
         <div style="display:flex;align-items:center;gap:8px">
           <span style="width:10px;height:10px;border-radius:3px;background:${c2.bg};flex-shrink:0"></span>
-          <span style="flex:1;font-size:13px;font-weight:600;text-decoration:line-through;color:var(--text-hint)">${DETS[e.i]} +${fmt(e.qty,0)} ${fillUnitLabel(e.qty,e.gal)} (${fmt(e.gal,0)} gal)</span>
+          <span style="flex:1;font-size:13px;font-weight:600;text-decoration:line-through;color:var(--text-hint)">${DETS[e.i]} +${fmt(e.qty,0)} ${fillUnitLabel(e.qty,e.gal)} (${fmt(e.gal,1)} gal nominal)</span>
           <span style="font-size:9.5px;font-weight:800;letter-spacing:.04em;color:#B03A2E;background:#FCE8E6;padding:2px 8px;border-radius:999px;flex-shrink:0">VOIDED</span>
         </div>
+        <div style="font-size:11px;margin-top:4px;padding-left:18px">${fillMeasurementHTML(e.measurement,e.gal)}</div>
         <div style="font-size:11px;font-weight:600;color:var(--text-hint);margin-top:4px;padding-left:18px">Voided by <b>${e.voided.voidedBy}</b> &middot; "${e.voided.reason}"</div>
       </div>`;
     }
     return `<div style="background:var(--white);border:1px solid var(--border);border-radius:9px;padding:.55rem .75rem;margin-bottom:6px" data-fill-card="${idx}">
       <div style="display:flex;align-items:center;gap:8px">
         <span style="width:10px;height:10px;border-radius:3px;background:${c2.bg};flex-shrink:0"></span>
-        <span style="flex:1;font-size:13px;font-weight:600">${DETS[e.i]} <span style="color:var(--text-hint);font-weight:500">+${fmt(e.qty,0)} ${fillUnitLabel(e.qty,e.gal)} (${fmt(e.gal,0)} gal)</span></span>
+        <span style="flex:1;font-size:13px;font-weight:600">${DETS[e.i]} <span style="color:var(--text-hint);font-weight:500">+${fmt(e.qty,0)} ${fillUnitLabel(e.qty,e.gal)} (${fmt(e.gal,1)} gal nominal)</span></span>
         <button class="fill-edit-btn" data-idx="${idx}" style="font-size:10.5px;font-weight:700;color:var(--text-sec);background:#F4F5F7;border:1px solid var(--border);border-radius:7px;padding:4px 9px;cursor:pointer;flex-shrink:0">Edit</button>
       </div>
+      <div style="font-size:12px;line-height:1.5;margin-top:5px;padding-left:18px">${fillMeasurementHTML(e.measurement,e.gal)}</div>
       <div style="font-size:11px;font-weight:600;color:var(--text-sec);margin-top:4px;padding-left:18px">&#128666; Filled by <b style="color:var(--text)">${fillerTxt}</b> &middot; \u2713 Verified by <b style="color:#1A6B3C">${e.verifier}</b></div>
     </div>`;
   }).join('');
@@ -2526,9 +2626,11 @@ function voidFill(idx, voidedBy, reason){
   if(!reason){ showToast('A reason is required'); return; }
   const date=fillDate();
   const e=(DB.fills[date]||[])[idx]; if(!e) return;
-  const row=[date, DETS[e.i], 'FillVoid', 0, encodeVoidInfo(voidedBy, reason, e.ts), 0];
+  if(e.voided)return;
+  const ts=fillEventTimestamp();
+  const row=[date, DETS[e.i], 'FillVoid', 0, encodeVoidInfo(voidedBy, reason, e.ts), 0, ts];
   sendRows([row]);
-  e.voided={voidedBy, reason};
+  e.voided={voidedBy, reason, ts};
   saveDB();
   // Pre-fill Log-a-Fill with the voided entry's values for a quick correction
   document.getElementById('fill-det').value=e.i;
@@ -2540,6 +2642,7 @@ function voidFill(idx, voidedBy, reason){
   setCtype('fill',0,inferredCtype);
   document.getElementById('fill-filler').value=e.filler||'';
   document.getElementById('fill-verifier').value=e.verifier||'';
+  resetFillMeasurement(e.measurement);
   showToast('Voided — form pre-filled below. Adjust and tap Log Fill to save the correction.');
   renderFillLog();
 }
