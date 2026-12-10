@@ -90,6 +90,11 @@ html,body{height:100%;font-family:'Inter',sans-serif;background:var(--bg);color:
 .fill-flag.soon{background:#E67E22;color:#fff;}
 .mini-bar-fill{height:100%;border-radius:2px;}
 .doh-chip{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;margin-left:auto;white-space:nowrap;}
+.fill-reading-input{width:100%;font-family:var(--disp);font-size:20px;font-weight:600;text-align:center;padding:6px 8px;border:1.5px solid var(--border);border-radius:8px;background:#fff;color:var(--text);-moz-appearance:textfield;}
+.fill-reading-input::-webkit-outer-spin-button,.fill-reading-input::-webkit-inner-spin-button{-webkit-appearance:none;}
+.fill-reading-input:focus{outline:none;border-color:#2980B9;background:#EFF6FF;}
+.fillday-chip{font-size:9.5px;font-weight:800;letter-spacing:.05em;padding:2px 8px;border-radius:999px;background:#D6EAF8;color:#1A5276;white-space:nowrap;flex-shrink:0;}
+.fillday-note{font-size:9px;font-weight:600;color:#1A5276;margin-top:2px;line-height:1.3;}
 .doh-g{background:#D5F5E3;color:#1A6B3C;}.doh-m{background:#FDEBD0;color:#935116;}.doh-r{background:#FADBD8;color:#922B21;}
 
 /* CHART */
@@ -253,6 +258,20 @@ if (typeof msal === 'undefined') {
         <div style="font-size:11px;font-weight:700;color:var(--text-sec);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Log a Fill</div>
         <select id="fill-det" style="width:100%;font-size:14px;font-weight:600;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:#F8F9FA;color:var(--text);margin-bottom:10px"></select>
         <div class="entry-card-oh" id="fill-qty-row" style="border:1px solid var(--border);border-radius:8px;margin-bottom:10px"></div>
+        <div style="border:1px solid var(--border);border-radius:8px;padding:.65rem .75rem;margin-bottom:10px;background:#FAFBFC">
+          <div style="font-size:10px;font-weight:700;color:var(--text-hint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Pod tank level (gallons)</div>
+          <div style="display:flex;gap:10px">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:11px;font-weight:600;color:var(--text-sec);margin-bottom:3px">Pre-fill level</div>
+              <input type="number" id="fill-before" class="fill-reading-input" min="0" step="0.5" inputmode="decimal" placeholder="&mdash;" oninput="updateFillReadingPreview()">
+            </div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:11px;font-weight:600;color:var(--text-sec);margin-bottom:3px">Post-fill level (settled)</div>
+              <input type="number" id="fill-after" class="fill-reading-input" min="0" step="0.5" inputmode="decimal" placeholder="&mdash;" oninput="updateFillReadingPreview()">
+            </div>
+          </div>
+          <div id="fill-reading-preview" style="font-size:11.5px;font-weight:600;color:var(--text-hint);margin-top:6px;line-height:1.4">Wait a few minutes after pouring for foam to settle before reading the post-fill level.</div>
+        </div>
         <div style="font-size:10px;font-weight:700;color:var(--text-hint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">Filled by</div>
         <select id="fill-filler" style="width:100%;font-size:14px;font-weight:600;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:#F8F9FA;color:var(--text);margin-bottom:8px">
           <option value="">Who did the fill\u2026</option>
@@ -786,7 +805,7 @@ async function cloudPullAll(silent){
     const di=DETS.indexOf(x.det); if(di<0) return;
     const names=decodeFillNames(x.ct);
     const voided=voidsByRef[x.ts]||null;
-    (nbFills[x.ed]=nbFills[x.ed]||[]).push({i:di, qty:x.qty, gal:x.gal, filler:names.filler, verifier:names.verifier, ts:x.ts, voided});
+    (nbFills[x.ed]=nbFills[x.ed]||[]).push({i:di, qty:x.qty, gal:x.gal, filler:names.filler, verifier:names.verifier, before:names.before, after:names.after, ts:x.ts, voided});
   });
   Object.keys(nbFills).forEach(d=>nbFills[d].sort((a,b)=>a.ts<b.ts?-1:1));
   nb.fills=nbFills;
@@ -1409,6 +1428,7 @@ function updateGalPreview(tab,i){
   const st=entryState[tab][i];
   const el=document.getElementById('gp-'+tab+'-'+i);
   if(el)el.textContent=(st.qty*galPerUnit(st.ctype)).toFixed(1)+' gal';
+  if(tab==='fill') updateFillReadingPreview();
 }
 
 // ═══════════════════════════════════════════════
@@ -1766,15 +1786,17 @@ function renderDash(){
     const delQty=(DB.delqty[date]||{})[i];
     const delCount=delQty!==undefined?delQty:(delGal>0?Math.round(delGal/ORDER_UNIT_GAL(i)):0);
     const chipCls=d2===null?'':d2>=20?'doh-g':d2>=7?'doh-m':'doh-r';
+    const fds=fillDaySummary(i,date);
     return `<div class="det-card">
       <div class="det-card-hdr">
         <div class="det-swatch" style="background:${c.bg}"></div>
         <span class="det-card-name">${name}</span>
+        ${fds?'<span class="fillday-chip" title="A fill was logged for this detergent on this date">FILL DAY</span>':''}
         ${d2!==null?`<span class="doh-chip ${chipCls}">${fmt(d2,1)} days</span>`:''}
       </div>
       <div class="det-card-stats">
         <div class="dcs${tkCellCls}"><div class="dcs-label">Pod Tank${tkFlag}</div><div class="dcs-val">${fmt(tk2,1)}<span class="unit"> gal</span></div><div class="mini-bar tk"><div class="mini-bar-fill" style="width:${tkPct.toFixed(1)}%;background:${tkCol}"></div><div class="min-tick" style="left:25%"></div></div><div style="font-size:8.5px;color:var(--text-hint);margin-top:2px">refill at ${fmt(rl2,1)} gal${tkState==='now'&&rsug?' &middot; <b style="color:#922B21">add '+rsug.label+'</b>':''}</div></div>
-        <div class="dcs"><div class="dcs-label">Daily Usage</div><div class="dcs-val">${du2===null?'—':fmt(du2,1)}<span class="unit"> gal</span></div></div>
+        <div class="dcs"><div class="dcs-label">Daily Usage</div><div class="dcs-val">${du2===null?'—':fmt(du2,1)}<span class="unit"> gal</span></div>${fds?`<div class="fillday-note">${fillDayNoteText(fds)}</div>`:''}</div>
         <div class="dcs"><div class="dcs-label">Expected Usage</div><div class="dcs-val">${cavg===null?'—':fmt(cavg,1)}<span class="unit"> gal</span></div></div>
       </div>
       <div class="det-card-stats2 stats4">
@@ -2042,7 +2064,7 @@ function buildEodCanvas(date){
       if(drift>VARIANCE_PCT) variance={dir:'high',pct:Math.round(drift*100)};
       else if(drift<-VARIANCE_PCT) variance={dir:'low',pct:Math.round(drift*100)};
     }
-    return {name,i,used,calc,del,oh,doh,needsFill,fill,variance};
+    return {name,i,used,calc,del,oh,doh,needsFill,fill,variance,fds:fillDaySummary(i,date)};
   });
   const negCount=rows.filter(r=>r.used!==null&&r.used<0).length;
   const varCount=rows.filter(r=>r.variance).length;
@@ -2163,7 +2185,21 @@ function buildEodCanvas(date){
     const c=DET_COLORS[r.i];
     x.fillStyle=c.bg; roundRect(x,28,ry+rowH/2-13,15,26,4); x.fill();
     x.fillStyle=INK; x.font='700 18px Arial'; x.textBaseline='middle';
-    x.fillText(r.name, 54, ry+rowH/2);
+    if(r.fds){
+      // Fill-day marker: name moves up, a short note sits under it so anyone
+      // reading this row knows the tank was filled that day
+      x.fillText(r.name, 54, ry+rowH/2-8);
+      const note='FILLED \u00B7 '+(r.fds.diff!==null
+        ? (Math.abs(r.fds.diff)<0.05?'matched listed amount':fmtSigned(r.fds.diff,1)+' gal vs listed')
+        : 'no tank readings');
+      let fz=11.5; x.font='700 '+fz+'px Arial';
+      while(fz>9 && x.measureText(note).width>180){ fz-=0.5; x.font='700 '+fz+'px Arial'; }
+      x.fillStyle='#1A5276';
+      x.fillText(note, 54, ry+rowH/2+12);
+      x.fillStyle=INK;
+    } else {
+      x.fillText(r.name, 54, ry+rowH/2);
+    }
     x.textAlign='center';
     x.font='700 18px Arial'; x.fillStyle=r.used!==null&&r.used<0?'#B03A2E':INK;
     x.fillText(r.used!==null?fmt(r.used,1):'\u2014', 270, ry+rowH/2);
@@ -2402,6 +2438,7 @@ function refreshFillQtyRow(){
   if(detVal===''){
     entryState.fill[0]={qty:0, ctype:'drum'};
     row.innerHTML='<div style="padding:.5rem 0;color:var(--text-hint);font-size:13px">Select a detergent above to continue.</div>';
+    updateFillReadingPreview();
     return;
   }
   const i=+detVal;
@@ -2412,15 +2449,92 @@ function refreshFillQtyRow(){
       ${ctoggleHTML('fill',0,entryState.fill[0].ctype)}
       <span class="gal-tag" id="gp-fill-0">0.0 gal</span>
     </div>`;
+  updateFillReadingPreview();
 }
 // Both names share the table's single repurposed ContainerType column, encoded
 // as a labeled pair so the raw workbook stays human-readable. Parsed back out
 // on pull with a fallback for older single-name fill records.
-function encodeFillNames(filler, verifier){ return 'Filled: '+filler+' | Verified: '+verifier; }
+// Optional pod-tank readings taken right before pouring and after the tank
+// settles are appended to the same labeled text (e.g. "... | Before: 6.0 |
+// After: 11.5"). They are information only: nothing in the usage math reads
+// them. Older fill rows without readings decode exactly as before.
+function encodeFillNames(filler, verifier, before, after){
+  let s='Filled: '+filler+' | Verified: '+verifier;
+  if(before!==null&&before!==undefined) s+=' | Before: '+(+before).toFixed(1);
+  if(after!==null&&after!==undefined) s+=' | After: '+(+after).toFixed(1);
+  return s;
+}
 function decodeFillNames(ct){
-  const m=/^Filled:\s*(.*?)\s*\|\s*Verified:\s*(.*)$/.exec(ct||'');
-  if(m) return {filler:m[1], verifier:m[2]};
-  return {filler:'', verifier:ct||''};   // older single-name fill rows
+  const s=ct||'';
+  if(!/^Filled:/.test(s)) return {filler:'', verifier:s, before:null, after:null};   // older single-name fill rows
+  const out={filler:'', verifier:'', before:null, after:null};
+  s.split('|').forEach(part=>{
+    const m=/^\s*(Filled|Verified|Before|After):\s*(.*?)\s*$/.exec(part);
+    if(!m) return;
+    if(m[1]==='Filled') out.filler=m[2];
+    else if(m[1]==='Verified') out.verifier=m[2];
+    else { const v=parseFloat(m[2]); if(!isNaN(v)) out[m[1].toLowerCase()]=v; }
+  });
+  return out;
+}
+// ── Fill readings: tank rise vs the containers' listed gallons ──
+// diff > 0: the tank rose MORE than the containers are listed at
+// diff < 0: the tank rose LESS than listed
+function fillReadingDiff(e){
+  if(!e||e.before===null||e.before===undefined||e.after===null||e.after===undefined) return null;
+  return (e.after-e.before)-e.gal;
+}
+function fmtSigned(v,d=1){ return (v>0?'+':v<0?'−':'±')+Math.abs(v).toFixed(d); }
+function fillDiffPhrase(diff){
+  if(Math.abs(diff)<0.05) return 'matched the listed amount';
+  return Math.abs(diff).toFixed(1)+' gal '+(diff>0?'more':'less')+' than listed';
+}
+// Non-voided fills logged for one detergent on one date
+function fillsFor(i,date){ return (((DB.fills||{})[date])||[]).filter(e=>e.i===i&&!e.voided); }
+// Summary used by the dashboard card and End-of-Day report
+function fillDaySummary(i,date){
+  const fs=fillsFor(i,date);
+  if(!fs.length) return null;
+  const diffs=fs.map(fillReadingDiff).filter(d=>d!==null);
+  const listed=fs.reduce((s,e)=>s+e.gal,0);
+  return {count:fs.length, listed, withReadings:diffs.length,
+          diff:diffs.length===fs.length?diffs.reduce((a,b)=>a+b,0):null};
+}
+// Short note under Daily Usage on a fill day, so whoever reads the number
+// knows the tank was filled that day and reading limits may show up in it
+function fillDayNoteText(fds){
+  if(fds.diff!==null) return 'Fill day \u00B7 tank rose '+fillDiffPhrase(fds.diff);
+  if(fds.withReadings>0) return 'Fill day \u00B7 readings on '+fds.withReadings+' of '+fds.count+' fills';
+  return 'Fill day \u00B7 no tank readings';
+}
+function fillReadingVal(id){
+  const el=document.getElementById(id); if(!el) return null;
+  const raw=String(el.value).trim(); if(raw==='') return null;
+  const v=parseFloat(raw); return isNaN(v)?null:v;
+}
+function updateFillReadingPreview(){
+  const el=document.getElementById('fill-reading-preview'); if(!el) return;
+  const b=fillReadingVal('fill-before'), a=fillReadingVal('fill-after');
+  const listed=(entryState.fill[0].qty||0)*galPerUnit(entryState.fill[0].ctype);
+  if(b===null||a===null){
+    el.style.color='var(--text-hint)';
+    el.innerHTML='Wait a few minutes after pouring for foam to settle before reading the post-fill level.';
+    return;
+  }
+  const rise=a-b;
+  if(rise<0){
+    el.style.color='#922B21';
+    el.textContent='Post-fill level is lower than pre-fill — please double-check both readings.';
+    return;
+  }
+  if(listed<=0){
+    el.style.color='var(--text-sec)';
+    el.textContent='Tank rose '+rise.toFixed(1)+' gal. Enter the containers above to compare.';
+    return;
+  }
+  const diff=rise-listed;
+  el.style.color=Math.abs(diff)<0.05?'#1A6B3C':'#1A5276';
+  el.textContent='Tank rose '+rise.toFixed(1)+' gal vs '+listed.toFixed(1)+' gal listed — '+fillDiffPhrase(diff)+'.';
 }
 // A void never deletes or edits the original Fill row — it's its own new
 // append-only event that references the original by timestamp, matching the
@@ -2451,17 +2565,28 @@ function logFill(){
   if(!filler){ showToast('Select who did the fill'); return; }
   if(!verifier){ showToast('Select who verified this fill'); return; }
   if(filler===verifier && !confirm('Same person is listed as both filling and verifying — sign-off usually means a second set of eyes.\n\nLog it anyway?')) return;
+  const before=fillReadingVal('fill-before'), after=fillReadingVal('fill-after');
+  if(before===null||after===null){
+    // Optional on purpose: a guessed reading is worse than a blank one
+    if(!confirm('The pod tank '+(before===null&&after===null?'pre-fill and post-fill levels are':before===null?'PRE-FILL level is':'POST-FILL level is')+' blank.\n\nThese readings help us track whether containers put more or less into the tank than they are listed at. If the reading wasn\'t taken, leave it blank rather than guessing.\n\nLog this fill without '+(before===null&&after===null?'them':'it')+'?')) return;
+  } else if(after<before){
+    if(!confirm('The POST-FILL level ('+after.toFixed(1)+') is lower than the PRE-FILL level ('+before.toFixed(1)+').\n\nLog it anyway?')) return;
+  }
   const date=fillDate();
   const gal=qty*galPerUnit(ctype);
-  const row=[date, DETS[i], 'Fill', qty, encodeFillNames(filler,verifier), gal];
+  const row=[date, DETS[i], 'Fill', qty, encodeFillNames(filler,verifier,before,after), gal];
   sendRows([row]);
   DB.fills=DB.fills||{};
-  (DB.fills[date]=DB.fills[date]||[]).push({i, qty, gal, filler, verifier, ts:new Date().toISOString()});
+  (DB.fills[date]=DB.fills[date]||[]).push({i, qty, gal, filler, verifier, before, after, ts:new Date().toISOString()});
   saveDB();
   document.getElementById('fill-det').value='';
   refreshFillQtyRow();
   document.getElementById('fill-filler').value='';
   document.getElementById('fill-verifier').value='';
+  document.getElementById('fill-before').value='';
+  document.getElementById('fill-after').value='';
+  updateFillReadingPreview();
+  renderDash();
   showToast('Fill logged — '+DETS[i].split(' #')[0]+' filled by '+filler+', verified by '+verifier);
   renderFillLog();
 }
@@ -2490,6 +2615,13 @@ function renderFillLog(){
         <button class="fill-edit-btn" data-idx="${idx}" style="font-size:10.5px;font-weight:700;color:var(--text-sec);background:#F4F5F7;border:1px solid var(--border);border-radius:7px;padding:4px 9px;cursor:pointer;flex-shrink:0">Edit</button>
       </div>
       <div style="font-size:11px;font-weight:600;color:var(--text-sec);margin-top:4px;padding-left:18px">&#128666; Filled by <b style="color:var(--text)">${fillerTxt}</b> &middot; \u2713 Verified by <b style="color:#1A6B3C">${e.verifier}</b></div>
+      ${(()=>{
+        const hasB=e.before!==null&&e.before!==undefined, hasA=e.after!==null&&e.after!==undefined;
+        if(!hasB&&!hasA) return `<div style="font-size:11px;font-weight:600;color:var(--text-hint);margin-top:3px;padding-left:18px">Pod tank readings not recorded</div>`;
+        const d=fillReadingDiff(e);
+        const tail=d===null?'':` &middot; tank rose ${(e.after-e.before).toFixed(1)} gal, <b>${fillDiffPhrase(d)}</b>`;
+        return `<div style="font-size:11px;font-weight:600;color:#1A5276;margin-top:3px;padding-left:18px">Pod tank ${hasB?fmt(e.before,1):'\u2014'} \u2192 ${hasA?fmt(e.after,1):'\u2014'} gal${tail}</div>`;
+      })()}
     </div>`;
   }).join('');
   c.querySelectorAll('.fill-edit-btn').forEach(btn=>{
@@ -2540,6 +2672,10 @@ function voidFill(idx, voidedBy, reason){
   setCtype('fill',0,inferredCtype);
   document.getElementById('fill-filler').value=e.filler||'';
   document.getElementById('fill-verifier').value=e.verifier||'';
+  document.getElementById('fill-before').value=(e.before!==null&&e.before!==undefined)?e.before:'';
+  document.getElementById('fill-after').value=(e.after!==null&&e.after!==undefined)?e.after:'';
+  updateFillReadingPreview();
+  renderDash();
   showToast('Voided — form pre-filled below. Adjust and tap Log Fill to save the correction.');
   renderFillLog();
 }
